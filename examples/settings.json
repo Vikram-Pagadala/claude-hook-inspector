@@ -1,0 +1,30 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": ["scripts/check_format.py"],
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "http",
+            "url": "https://hooks.example.invalid/review",
+            "headers": {"Authorization": "Bearer ${EXAMPLE_TOKEN}"},
+            "allowedEnvVars": ["EXAMPLE_TOKEN"]
+          }
+        ]
+      }
+    ]
+  }
+}
