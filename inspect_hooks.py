@@ -62,7 +62,7 @@ def fingerprint(event, matcher, handler):
     return hashlib.sha256(raw.encode("ascii")).hexdigest()
 
 
-def inspect(config, reviewed=()):
+def inspect(config, reviewed=(), *, handler_types=None):
     reviewed = set(reviewed)
     findings, handlers = [], []
     def add(level, code, location):
@@ -108,6 +108,9 @@ def inspect(config, reviewed=()):
                 if not isinstance(kind, str) or kind not in KINDS:
                     bad("unsupported_hook_type", pos)
                     continue
+                # Keep display-filter metadata even for handlers that cannot be fingerprinted.
+                if handler_types is not None:
+                    handler_types[pos] = kind
                 try:
                     key = fingerprint(event, matcher, handler)
                 except (TypeError, ValueError, RecursionError):
@@ -188,15 +191,16 @@ def main(argv=None):
         reviewed = load_json(args.reviewed) if args.reviewed else []
         if not list_strings(reviewed) or not all(re.fullmatch("[a-f0-9]{64}", s) for s in reviewed):
             raise ValueError("invalid reviewed fingerprints")
-        report = inspect(config, reviewed)
+        handler_types = {}
+        report = inspect(config, reviewed, handler_types=handler_types)
     except (OSError, ValueError, UnicodeError, RecursionError):
         print("inspection: unreadable, oversized, duplicate-key or invalid JSON input", file=sys.stderr)
         return 2
     # Selection applies only to the rendered report, never to validation.
     all_findings = report["findings"]
     if args.type or args.severity:
-        locations = {handler["location"] for handler in report["handlers"]
-                     if handler["type"] == args.type}
+        locations = {location for location, kind in handler_types.items()
+                     if kind == args.type}
         displayed = [item for item in all_findings
                      if (not args.type or item["location"] in locations)
                      and (not args.severity or item["severity"] == args.severity)]

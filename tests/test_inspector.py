@@ -139,6 +139,51 @@ class InspectorTests(unittest.TestCase):
             for args in [("--type", "invalid"), ("--severity", "invalid")]:
                 self.assertEqual(run(*args).returncode, 2)
 
+    def test_cli_filters_include_matching_fingerprint_errors(self):
+        # A finite JSON number can overflow the parser's float representation.
+        raw = ('{"hooks":{"PreToolUse":[{"hooks":['
+               '{"type":"command","command":"fake-placeholder","timeout":1e309},'
+               '{"type":"http","url":"https://example.invalid/"},'
+               '{"type":"unsupported"}]}]}}')
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "settings.json"
+            p.write_text(raw)
+            cmd = [sys.executable, str(ROOT / "inspect_hooks.py"), str(p)]
+            def run(*args):
+                result = subprocess.run(cmd + list(args), capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stderr, "")
+                self.assertNotIn("fake-placeholder", result.stdout)
+                self.assertNotIn("example.invalid", result.stdout)
+                return result.stdout
+
+            full = json.loads(run("--json"))
+            err = {"severity": "error", "code": "invalid_handler_json",
+                   "location": "hooks.PreToolUse[0].hooks[0]"}
+            unsupported = {"severity": "error", "code": "unsupported_hook_type",
+                           "location": "hooks.PreToolUse[0].hooks[2]"}
+            self.assertIn(err, full["findings"])
+            self.assertIn(unsupported, full["findings"])
+            self.assertEqual(len(full["handlers"]), 1)
+            self.assertEqual(full["handlers"][0]["type"], "http")
+            self.assertNotIn("total_findings", full)
+            for args, expected in [
+                (("--type", "command", "--severity", "error"), [err]),
+                (("--type", "command"), [err]),
+                (("--severity", "error"), [err, unsupported]),
+                (("--type", "http", "--severity", "error"), []),
+                (("--type", "command", "--severity", "review"), []),
+            ]:
+                with self.subTest(args=args):
+                    selected = json.loads(run("--json", *args))
+                    self.assertEqual(selected["findings"], expected)
+                    self.assertEqual(selected["handlers"], full["handlers"])
+                    self.assertEqual(selected["total_findings"], len(full["findings"]))
+            self.assertIn("error: invalid_handler_json at " + err["location"],
+                          run("--type", "command", "--severity", "error"))
+            self.assertNotIn("invalid_handler_json",
+                             run("--type", "http", "--severity", "error"))
+
     def test_cli_filtered_review_and_structural_status(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "settings.json"
