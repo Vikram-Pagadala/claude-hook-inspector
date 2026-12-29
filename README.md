@@ -31,6 +31,20 @@ Inspect a selected project file, rather than letting an inspector scan your home
 python inspect_hooks.py /path/to/project/.claude/settings.json --json
 ```
 
+To focus on particular findings, optionally combine `--type` (command, http,
+mcp_tool, prompt, agent) and `--severity` (error, review):
+
+```bash
+python inspect_hooks.py examples/settings.json --type http --severity review --json
+```
+
+Filters affect displayed findings only. A type filter selects findings attached
+to recognized handlers of that type; global structural findings or unsupported
+types are not selected. The handler inventory and its counts remain complete.
+Filtered text reports show the displayed and total finding counts; filtered JSON
+includes `total_findings`. Exit status always reflects the whole file, even
+when the selected findings are empty.
+
 ## Review workflow
 
 1. Inspect the actual local file manually, including any referenced executable/script, arguments, permissions, matcher, environment and remote destination.

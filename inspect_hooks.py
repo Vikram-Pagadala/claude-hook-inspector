@@ -62,7 +62,7 @@ def fingerprint(event, matcher, handler):
     return hashlib.sha256(raw.encode("ascii")).hexdigest()
 
 
-def inspect(config, reviewed=()):
+def inspect(config, reviewed=(), *, handler_types=None):
     reviewed = set(reviewed)
     findings, handlers = [], []
     def add(level, code, location):
@@ -108,6 +108,9 @@ def inspect(config, reviewed=()):
                 if not isinstance(kind, str) or kind not in KINDS:
                     bad("unsupported_hook_type", pos)
                     continue
+                # Keep display-filter metadata even for handlers that cannot be fingerprinted.
+                if handler_types is not None:
+                    handler_types[pos] = kind
                 try:
                     key = fingerprint(event, matcher, handler)
                 except (TypeError, ValueError, RecursionError):
@@ -179,6 +182,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("settings", help="explicit JSON settings file")
     parser.add_argument("--reviewed", help="optional JSON array of SHA-256 fingerprints")
+    parser.add_argument("--type", choices=sorted(KINDS), help="display findings for this hook type")
+    parser.add_argument("--severity", choices=["error", "review"], help="display findings at this severity")
     parser.add_argument("--json", action="store_true", help="machine-readable, redacted report")
     args = parser.parse_args(argv)
     try:
@@ -186,21 +191,34 @@ def main(argv=None):
         reviewed = load_json(args.reviewed) if args.reviewed else []
         if not list_strings(reviewed) or not all(re.fullmatch("[a-f0-9]{64}", s) for s in reviewed):
             raise ValueError("invalid reviewed fingerprints")
-        report = inspect(config, reviewed)
+        handler_types = {}
+        report = inspect(config, reviewed, handler_types=handler_types)
     except (OSError, ValueError, UnicodeError, RecursionError):
         print("inspection: unreadable, oversized, duplicate-key or invalid JSON input", file=sys.stderr)
         return 2
+    # Selection applies only to the rendered report, never to validation.
+    all_findings = report["findings"]
+    if args.type or args.severity:
+        locations = {location for location, kind in handler_types.items()
+                     if kind == args.type}
+        displayed = [item for item in all_findings
+                     if (not args.type or item["location"] in locations)
+                     and (not args.severity or item["severity"] == args.severity)]
+        report = {**report, "findings": displayed, "total_findings": len(all_findings)}
     if args.json:
         print(json.dumps(report, ensure_ascii=True, indent=2))
     else:
-        print(f"Handlers: {len(report['handlers'])} | Findings: {len(report['findings'])}")
+        finding_summary = str(len(report["findings"]))
+        if args.type or args.severity:
+            finding_summary += f" of {len(all_findings)}"
+        print(f"Handlers: {len(report['handlers'])} | Findings: {finding_summary}")
         for issue in report["findings"]:
             print(f"{issue['severity']}: {issue['code']} at {issue['location']}")
         for handler in report["handlers"]:
             print(f"{handler['type']} {handler['location']} {handler['fingerprint']}")
-    if any(item["severity"] == "error" for item in report["findings"]):
+    if any(item["severity"] == "error" for item in all_findings):
         return 2
-    return int(bool(report["findings"]))
+    return int(bool(all_findings))
 
 
 if __name__ == "__main__":
